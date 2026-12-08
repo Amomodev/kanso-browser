@@ -1,0 +1,40 @@
+appId: com.kanso.browser
+productName: Kanso Browser
+directories:
+  output: release
+files:
+  - dist/**/*
+  - assets/**/*
+  - package.json
+asar: true
+publish:
+  - provider: github
+    owner: Amomodev
+    repo: kanso-browser
+fileAssociations:
+  - ext: pdf
+    name: PDF Document
+    role: Viewer
+  - ext: html
+    name: HTML Document
+    role: Viewer
+  - ext: htm
+    name: HTML Document
+    role: Viewer
+  - ext: svg
+    name: SVG Image
+    role: Viewer
+  - ext: webp
+    name: WebP Image
+    role: Viewer
+win:
+  icon: assets/icon.ico
+  target:
+    - nsis
+    - dir
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Kanso Browser

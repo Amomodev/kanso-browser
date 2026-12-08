@@ -1,0 +1,43 @@
+{
+  "profiles": {
+    "perso": {
+      "type": "personal",
+      "mode": "ssh",
+      "withData": true,
+      "ssh": {
+        "host": "192.168.1.50",
+        "port": 22,
+        "user": "ton_utilisateur_windows",
+        "remoteDir": "C:/Users/ton_utilisateur_windows/KansoUpdates",
+        "identityFile": "",
+        "autoInstall": false
+      },
+      "smb": {
+        "targetDir": "\\\\PC-PORTABLE\\KansoUpdates"
+      },
+      "folder": {
+        "targetDir": ""
+      }
+    },
+    "parents": {
+      "type": "updates-only",
+      "mode": "ssh",
+      "withData": false,
+      "ssh": {
+        "host": "192.168.1.60",
+        "port": 22,
+        "user": "parents_windows",
+        "remoteDir": "C:/Users/parents_windows/KansoUpdates",
+        "identityFile": "",
+        "autoInstall": false
+      },
+      "smb": {
+        "targetDir": "\\\\PC-PARENTS\\KansoUpdates"
+      },
+      "folder": {
+        "targetDir": ""
+      }
+    }
+  },
+  "allowNonPrivateIp": false
+}

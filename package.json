@@ -1,0 +1,41 @@
+{
+  "name": "kanso-browser",
+  "version": "1.0.0",
+  "description": "Kanso Browser - Sober Zen-style desktop web browser with encrypted password manager and Chrome extensions support",
+  "main": "dist/main/index.cjs",
+  "private": true,
+  "scripts": {
+    "generate-icon": "node scripts/generate-icon.mjs",
+    "build:renderer": "vite build",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build": "npm run generate-icon && npm run build:renderer && npm run build:electron",
+    "dev": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win",
+    "deploy:lan:init": "node scripts/deploy-lan.mjs --init",
+    "deploy:lan": "node scripts/deploy-lan.mjs",
+    "deploy:lan:push": "node scripts/deploy-lan.mjs --skip-build",
+    "deploy:perso": "node scripts/deploy-lan.mjs --profile=perso",
+    "deploy:parents": "node scripts/deploy-lan.mjs --profile=parents",
+    "deploy:all": "node scripts/deploy-lan.mjs --profile=all",
+    "release:github": "node scripts/github-release.mjs"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "electron-updater": "^6.8.11",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/adm-zip": "^0.5.7",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.25.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}
