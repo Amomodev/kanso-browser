@@ -19,16 +19,21 @@ function bumpVersion(current, spec) {
 }
 
 const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-const nextVersion = bumpVersion(pkg.version || '1.0.0', bumpArg);
-pkg.version = nextVersion;
-fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
-
+const prevVersion = pkg.version || '1.0.0';
+const nextVersion = bumpVersion(prevVersion, bumpArg);
 const tag = `v${nextVersion}`;
-console.log(`[release:github] Updated package.json to ${nextVersion}`);
 
-execFileSync('git', ['add', 'package.json'], { cwd: rootDir, stdio: 'inherit' });
-execFileSync('git', ['commit', '-m', `chore(release): ${tag}`], { cwd: rootDir, stdio: 'inherit' });
-execFileSync('git', ['tag', tag], { cwd: rootDir, stdio: 'inherit' });
+if (nextVersion !== prevVersion) {
+  pkg.version = nextVersion;
+  fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
+  console.log(`[release:github] Updated package.json to ${nextVersion}`);
+  execFileSync('git', ['add', 'package.json'], { cwd: rootDir, stdio: 'inherit' });
+  execFileSync('git', ['commit', '-m', `chore(release): ${tag}`], { cwd: rootDir, stdio: 'inherit' });
+} else {
+  console.log(`[release:github] Using current version ${nextVersion}`);
+}
+
+execFileSync('git', ['tag', '-a', tag, '-m', `Release ${tag}`], { cwd: rootDir, stdio: 'inherit' });
 
 console.log(`[release:github] Created commit and tag ${tag}. Pushing to origin...`);
 execFileSync('git', ['push', 'origin', 'HEAD', '--tags'], { cwd: rootDir, stdio: 'inherit' });

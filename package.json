@@ -2,6 +2,11 @@
   "name": "kanso-browser",
   "version": "1.0.0",
   "description": "Kanso Browser - Sober Zen-style desktop web browser with encrypted password manager and Chrome extensions support",
+  "author": "Amomodev <amaurygay081@gmail.com>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Amomodev/kanso-browser.git"
+  },
   "main": "dist/main/index.cjs",
   "private": true,
   "scripts": {
