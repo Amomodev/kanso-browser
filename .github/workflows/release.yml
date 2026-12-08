@@ -5,6 +5,10 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build & publish (e.g. v1.0.0)'
+        required: false
 
 permissions:
   contents: write
@@ -28,8 +32,28 @@ jobs:
       - name: Build renderer & Electron bundles
         run: npm run build
 
-      - name: Package & Publish to GitHub Releases
+      - name: Package Windows Installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win --publish never
+
+      - name: Publish single atomic GitHub Release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win --publish always
+        run: |
+          $tag = if ("${{ github.event.inputs.tag }}") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
+          Write-Host "Publishing release for tag: $tag"
+          $existing = gh api "repos/${{ github.repository }}/releases" | ConvertFrom-Json
+          foreach ($rel in $existing) {
+            if ($rel.tag_name -eq $tag) {
+              Write-Host "Removing existing release id=$($rel.id) for tag $tag"
+              gh api -X DELETE "repos/${{ github.repository }}/releases/$($rel.id)"
+            }
+          }
+          $assets = @(
+            (Get-ChildItem "release\Kanso-Browser-Setup-*.exe" | Select-Object -ExpandProperty FullName),
+            (Get-ChildItem "release\Kanso-Browser-Setup-*.exe.blockmap" | Select-Object -ExpandProperty FullName),
+            (Resolve-Path "release\latest.yml").Path
+          )
+          gh release create $tag @assets --title "Kanso Browser $tag" --generate-notes

@@ -30,6 +30,7 @@ fileAssociations:
     role: Viewer
 win:
   icon: assets/icon.ico
+  artifactName: Kanso-Browser-Setup-${version}.${ext}
   target:
     - nsis
     - dir
