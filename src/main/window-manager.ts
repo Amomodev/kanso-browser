@@ -377,10 +377,16 @@ export class WindowManager {
       this.updateViewBounds(ctx);
       this.emitState(ctx);
     });
+    win.on('blur', () => {
+      if (ctx.mruCycling) {
+        this.commitMruCycle(ctx);
+      }
+    });
 
     win.webContents.on('before-input-event', (event, input) => {
       this.handleShortcutInput(ctx, event, input);
     });
+    this.attachMruInputTracking(ctx, win.webContents);
 
     win.on('close', () => {
       if (!ctx.isIncognito) {
@@ -527,7 +533,7 @@ export class WindowManager {
     if (opts.activate !== false) {
       ctx.activeTabId = tab.id;
       ctx.activeWorkspaceId = tab.workspaceId;
-      this.recordMruVisit(ctx, tab.id);
+      this.commitMruCycle(ctx, tab.id);
     } else if (!ctx.mruTabIds.includes(tab.id)) {
       ctx.mruTabIds.push(tab.id);
     }
@@ -613,6 +619,9 @@ export class WindowManager {
       if (!ctx.isIncognito) {
         browserStore.recordHistory(url, wc.getTitle() || url, tab.favicon);
       }
+      if (tab.id === ctx.activeTabId && !ctx.mruCycling) {
+        this.recordMruVisit(ctx, tab.id);
+      }
       if (ctx.passwordPrompt && ctx.passwordPrompt.tabId === tab.id) {
         try {
           if (new URL(url).origin !== ctx.passwordPrompt.origin) {
@@ -673,6 +682,7 @@ export class WindowManager {
     wc.on('before-input-event', (event, input) => {
       this.handleShortcutInput(ctx, event, input);
     });
+    this.attachMruInputTracking(ctx, wc, tab.id);
 
     wc.setWindowOpenHandler((details) => {
       const f = details.features || '';
@@ -971,6 +981,40 @@ export class WindowManager {
     }
   }
 
+  private commitMruCycle(ctx: WindowContext, tabId?: string): void {
+    const targetId = tabId || ctx.activeTabId;
+    ctx.mruCycling = false;
+    ctx.mruSnapshot = [];
+    ctx.mruIndex = 0;
+    if (targetId) {
+      this.recordMruVisit(ctx, targetId);
+    }
+  }
+
+  private attachMruInputTracking(ctx: WindowContext, wc: WebContents, tabId?: string): void {
+    wc.on('input-event', (_event, inputEvent) => {
+      const ctrlHeld = Boolean(
+        inputEvent.modifiers?.some((m) => m === 'control' || m === 'ctrl'),
+      );
+      if (ctx.mruCycling && !ctrlHeld) {
+        this.commitMruCycle(ctx);
+        return;
+      }
+      if (
+        inputEvent.type === 'mouseDown' ||
+        inputEvent.type === 'pointerDown' ||
+        inputEvent.type === 'mouseWheel' ||
+        inputEvent.type === 'gestureScrollBegin'
+      ) {
+        if (ctx.mruCycling) {
+          this.commitMruCycle(ctx, tabId || ctx.activeTabId);
+        } else if (tabId && (tabId === ctx.activeTabId || tabId === ctx.splitTabId)) {
+          this.recordMruVisit(ctx, tabId);
+        }
+      }
+    });
+  }
+
   private restoreFocus(ctx: WindowContext): void {
     if (ctx.win.isDestroyed()) return;
     if (ctx.overlayOpen || ctx.findState.open) {
@@ -1080,9 +1124,7 @@ export class WindowManager {
       ctx.activeWorkspaceId = tab.workspaceId;
     }
     if (!opts?.skipMruCommit) {
-      ctx.mruCycling = false;
-      ctx.mruSnapshot = [];
-      this.recordMruVisit(ctx, tab.id);
+      this.commitMruCycle(ctx, tab.id);
     } else {
       tab.lastActiveAt = Date.now();
     }
@@ -1209,7 +1251,11 @@ export class WindowManager {
     tab.url = targetUrl;
     tab.hasLoginForm = false;
     tab.isHibernated = false;
-    tab.lastActiveAt = Date.now();
+    if (tab.id === ctx.activeTabId) {
+      this.commitMruCycle(ctx, tab.id);
+    } else {
+      tab.lastActiveAt = Date.now();
+    }
 
     if (isInternalUrl(targetUrl)) {
       tab.title = this.getInternalPageTitle(targetUrl);
@@ -1904,11 +1950,14 @@ export class WindowManager {
   // --- Classic Keyboard Shortcuts ---
 
   private handleShortcutInput(ctx: WindowContext, event: Electron.Event, input: Input): void {
+    const isControlKey =
+      input.key === 'Control' || input.code === 'ControlLeft' || input.code === 'ControlRight';
+    const isShiftKey =
+      input.key === 'Shift' || input.code === 'ShiftLeft' || input.code === 'ShiftRight';
+
     if (input.type === 'keyUp') {
-      if (ctx.mruCycling && (input.key === 'Control' || !input.control)) {
-        ctx.mruCycling = false;
-        ctx.mruSnapshot = [];
-        this.recordMruVisit(ctx, ctx.activeTabId);
+      if (ctx.mruCycling && (isControlKey || !input.control)) {
+        this.commitMruCycle(ctx);
       }
       return;
     }
@@ -1921,10 +1970,15 @@ export class WindowManager {
     const key = input.key.toLowerCase();
     const code = input.code;
 
-    if (!ctrl && ctx.mruCycling) {
-      ctx.mruCycling = false;
-      ctx.mruSnapshot = [];
-      this.recordMruVisit(ctx, ctx.activeTabId);
+    if (ctx.mruCycling) {
+      // A Control keyDown after cycling started proves Ctrl was physically released and pressed again
+      if (isControlKey) {
+        this.commitMruCycle(ctx);
+        return;
+      }
+      if (!ctrl || alt || (!isShiftKey && input.key !== 'Tab')) {
+        this.commitMruCycle(ctx);
+      }
     }
 
     const consume = (fn: () => void) => {

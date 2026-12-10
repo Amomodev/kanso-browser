@@ -1,9 +1,24 @@
 import React, { useState } from 'react';
 import { ExternalLink, FolderOpen, PackagePlus, Pin, PinOff, Puzzle, Settings, Trash2 } from 'lucide-react';
-import type { ExtensionInfo } from '../../shared/types';
+import type { ExtensionInfo, ExtensionSource } from '../../shared/types';
 
 interface ExtensionsPageProps {
   extensions: ExtensionInfo[];
+}
+
+function formatSourceLabel(source: ExtensionSource): string {
+  switch (source) {
+    case 'webstore':
+      return 'Chrome';
+    case 'opera':
+      return 'Opera';
+    case 'firefox':
+      return 'Firefox';
+    case 'crx':
+      return 'Archive';
+    case 'unpacked':
+      return 'Unpacked';
+  }
 }
 
 export const ExtensionsPage: React.FC<ExtensionsPageProps> = ({ extensions }) => {
@@ -20,7 +35,7 @@ export const ExtensionsPage: React.FC<ExtensionsPageProps> = ({ extensions }) =>
     setBusy(true);
     try {
       const ext = await window.kanso.installWebStoreExtension(storeInput.trim());
-      setStatusMsg(`Installed "${ext.name}" (${ext.version}).`);
+      setStatusMsg(`Installed "${ext.name}" (v${ext.version} • ${formatSourceLabel(ext.source)}).`);
       setStoreInput('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to install extension.');
@@ -34,9 +49,9 @@ export const ExtensionsPage: React.FC<ExtensionsPageProps> = ({ extensions }) =>
       <div className="page-container">
         <div className="page-header">
           <div>
-            <h1 className="page-title">Chrome Extensions</h1>
+            <h1 className="page-title">Extensions</h1>
             <p className="page-subtitle">
-              Browse the Chrome Web Store directly and click "+ Add to Kanso Browser", or load .crx / .zip / unpacked folders.
+              Install extensions in 1 click from Chrome Web Store, Opera Add-ons, or Firefox Add-ons, or load local .crx / .xpi / .nex / .zip packages.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -50,7 +65,31 @@ export const ExtensionsPage: React.FC<ExtensionsPageProps> = ({ extensions }) =>
               }
             >
               <ExternalLink size={14} />
-              Open Chrome Web Store
+              Chrome Web Store
+            </button>
+            <button
+              className="btn"
+              onClick={() =>
+                void window.kanso.newTab({
+                  url: 'https://addons.opera.com/extensions/',
+                  activate: true,
+                })
+              }
+            >
+              <ExternalLink size={14} />
+              Opera Add-ons
+            </button>
+            <button
+              className="btn"
+              onClick={() =>
+                void window.kanso.newTab({
+                  url: 'https://addons.mozilla.org/firefox/extensions/',
+                  activate: true,
+                })
+              }
+            >
+              <ExternalLink size={14} />
+              Firefox Add-ons
             </button>
             <button
               className="btn"
@@ -73,30 +112,39 @@ export const ExtensionsPage: React.FC<ExtensionsPageProps> = ({ extensions }) =>
                 setError('');
                 try {
                   const ext = await window.kanso.installCrxExtension();
-                  if (ext) setStatusMsg(`Installed "${ext.name}" from archive.`);
+                  if (ext) {
+                    setStatusMsg(
+                      `Installed "${ext.name}" (${formatSourceLabel(ext.source)}) from archive.`,
+                    );
+                  }
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : 'Failed to install .crx/.zip.');
+                  setError(err instanceof Error ? err.message : 'Failed to install extension archive.');
                 }
               }}
             >
               <PackagePlus size={14} />
-              Install .crx / .zip
+              Install .crx / .xpi / .zip
             </button>
           </div>
         </div>
 
         <form className="card" onSubmit={handleInstallStore} style={{ marginBottom: 20 }}>
-          <div style={{ fontWeight: 600, marginBottom: 8 }}>Install from Chrome Web Store</div>
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>
+            Install from Chrome, Opera, or Firefox Store
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10 }}>
+            Opera extensions run natively (Chromium). Standard Firefox WebExtensions (.xpi) are automatically adapted via Kanso&apos;s <code>browser.*</code> bridge (add-ons relying on Firefox-only Gecko APIs like Multi-Account Containers remain exclusive to Firefox).
+          </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <input
               className="field-input"
               style={{ flex: 1 }}
-              placeholder="Paste Chrome Web Store URL or 32-character Extension ID..."
+              placeholder="Paste Chrome Web Store, Opera Add-ons, or Firefox Add-ons URL (or .xpi / .crx link)..."
               value={storeInput}
               onChange={(e) => setStoreInput(e.target.value)}
             />
             <button type="submit" className="btn btn-primary" disabled={busy || !storeInput.trim()}>
-              {busy ? 'Downloading...' : 'Install'}
+              {busy ? 'Installing...' : 'Install'}
             </button>
           </div>
           {error && <div style={{ color: 'var(--danger)', marginTop: 8, fontSize: 12.5 }}>{error}</div>}
@@ -107,7 +155,7 @@ export const ExtensionsPage: React.FC<ExtensionsPageProps> = ({ extensions }) =>
 
         {extensions.length === 0 ? (
           <div className="card" style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>
-            No Chrome extensions installed yet.
+            No extensions installed yet. Open Chrome Web Store, Opera Add-ons, or Firefox Add-ons above and click &ldquo;+ Add to Kanso Browser&rdquo;.
           </div>
         ) : (
           <div className="card-grid">
@@ -148,7 +196,7 @@ export const ExtensionsPage: React.FC<ExtensionsPageProps> = ({ extensions }) =>
                     </div>
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 2 }}>
                       <span className="badge">v{ext.version}</span>
-                      <span className="badge">{ext.source}</span>
+                      <span className="badge">{formatSourceLabel(ext.source)}</span>
                     </div>
                   </div>
                 </div>

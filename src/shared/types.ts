@@ -100,6 +100,8 @@ export interface PasswordGenOptions {
   symbols: boolean;
 }
 
+export type ExtensionSource = 'unpacked' | 'crx' | 'webstore' | 'opera' | 'firefox';
+
 export interface ExtensionInfo {
   id: string;
   name: string;
@@ -107,7 +109,7 @@ export interface ExtensionInfo {
   description: string;
   enabled: boolean;
   path: string;
-  source: 'unpacked' | 'crx' | 'webstore';
+  source: ExtensionSource;
   iconDataUrl?: string;
   popupPath?: string;
   optionsPath?: string;

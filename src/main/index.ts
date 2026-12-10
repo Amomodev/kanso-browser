@@ -10,8 +10,12 @@ import { passwordManager } from './password-manager';
 import { syncManager } from './sync-manager';
 import { windowManager } from './window-manager';
 
-// Standard Chrome compatibility & laptop 2-finger touchpad swipe navigation
+// Standard Chrome compatibility, MV2+MV3 extension support & laptop 2-finger touchpad swipe navigation
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
+app.commandLine.appendSwitch(
+  'disable-features',
+  'ExtensionManifestV2Unsupported,ExtensionManifestV2Disabled',
+);
 app.commandLine.appendSwitch('overscroll-history-navigation', '1');
 app.userAgentFallback = getCleanChromeUserAgent();
 

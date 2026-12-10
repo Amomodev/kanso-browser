@@ -517,23 +517,65 @@ ipcRenderer.on('web:autofill', (_event, payload: { username: string; password: s
   }
 });
 
-// --- Chrome Web Store Direct Installer ---
+// --- Multi-Store Direct Extension Installer (Chrome Web Store, Opera Add-ons, Firefox Add-ons) ---
 (() => {
-  const isCwsHost = () =>
-    location.hostname === 'chromewebstore.google.com' || location.hostname === 'chrome.google.com';
+  type StoreMatch = { storeKey: string; storeLabel: string; dotColor: string };
 
-  if (!isCwsHost()) return;
+  const detectStoreHost = (): 'chrome' | 'opera' | 'firefox' | null => {
+    const h = location.hostname.toLowerCase();
+    if (h === 'chromewebstore.google.com' || h === 'chrome.google.com') return 'chrome';
+    if (h === 'addons.opera.com') return 'opera';
+    if (h === 'addons.mozilla.org') return 'firefox';
+    return null;
+  };
+
+  const storeKind = detectStoreHost();
+  if (!storeKind) return;
 
   let currentExtId: string | null = null;
+  let currentStoreLabel = 'Extension Store';
   let lastHref = '';
   let hostEl: HTMLElement | null = null;
+  let dotEl: HTMLSpanElement | null = null;
   let btnEl: HTMLButtonElement | null = null;
   let msgEl: HTMLSpanElement | null = null;
 
-  const extractStoreId = (): string | null => {
-    if (!location.pathname.includes('/detail/')) return null;
-    const m = location.pathname.match(/\/([a-p]{32})(?:[/?#]|$)/i);
-    return m ? m[1].toLowerCase() : null;
+  const extractStoreMatch = (): StoreMatch | null => {
+    const p = location.pathname;
+    if (storeKind === 'chrome') {
+      if (!p.includes('/detail/')) return null;
+      const m = p.match(/\/([a-p]{32})(?:[/?#]|$)/i);
+      return m
+        ? {
+            storeKey: `chrome:${m[1].toLowerCase()}`,
+            storeLabel: 'Chrome Web Store',
+            dotColor: '#6366f1',
+          }
+        : null;
+    }
+    if (storeKind === 'opera') {
+      const m = p.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?extensions\/details\/([^/?#]+)/i);
+      return m
+        ? {
+            storeKey: `opera:${m[1].toLowerCase()}`,
+            storeLabel: 'Opera Add-ons',
+            dotColor: '#ff1b2d',
+          }
+        : null;
+    }
+    if (storeKind === 'firefox') {
+      const m = p.match(
+        /^\/(?:[a-z]{2,3}(?:-[A-Za-z]{2,4})?\/)?(?:firefox|android)\/addon\/([^/?#]+)/i,
+      );
+      return m
+        ? {
+            storeKey: `firefox:${decodeURIComponent(m[1]).toLowerCase()}`,
+            storeLabel: 'Firefox Add-ons',
+            dotColor: '#ff7139',
+          }
+        : null;
+    }
+    return null;
   };
 
   const removeBar = () => {
@@ -541,13 +583,16 @@ ipcRenderer.on('web:autofill', (_event, payload: { username: string; password: s
       hostEl.parentNode.removeChild(hostEl);
     }
     hostEl = null;
+    dotEl = null;
     btnEl = null;
     msgEl = null;
   };
 
-  const mountBar = (extId: string) => {
+  const mountBar = (match: StoreMatch) => {
     const parent = document.body || document.documentElement;
     if (!parent) return;
+
+    currentStoreLabel = match.storeLabel;
 
     if (!hostEl) {
       hostEl = document.createElement('div');
@@ -585,7 +630,7 @@ ipcRenderer.on('web:autofill', (_event, payload: { username: string; password: s
         .status {
           color: #a1a1aa;
           font-size: 12px;
-          max-width: 240px;
+          max-width: 260px;
           white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
@@ -617,12 +662,12 @@ ipcRenderer.on('web:autofill', (_event, payload: { username: string; password: s
       const pill = document.createElement('div');
       pill.className = 'pill';
 
-      const dot = document.createElement('span');
-      dot.className = 'dot';
+      dotEl = document.createElement('span');
+      dotEl.className = 'dot';
 
       msgEl = document.createElement('span');
       msgEl.className = 'status';
-      msgEl.textContent = 'Kanso Browser';
+      msgEl.textContent = match.storeLabel;
 
       btnEl = document.createElement('button');
       btnEl.type = 'button';
@@ -631,11 +676,11 @@ ipcRenderer.on('web:autofill', (_event, payload: { username: string; password: s
         if (!currentExtId || !btnEl || btnEl.disabled) return;
         btnEl.disabled = true;
         btnEl.textContent = 'Installing...';
-        if (msgEl) msgEl.textContent = 'Downloading from Chrome Web Store...';
+        if (msgEl) msgEl.textContent = `Downloading from ${currentStoreLabel}...`;
         ipcRenderer.send('web:install-webstore-extension', currentExtId);
       });
 
-      pill.appendChild(dot);
+      pill.appendChild(dotEl);
       pill.appendChild(msgEl);
       pill.appendChild(btnEl);
       shadow.appendChild(style);
@@ -643,27 +688,31 @@ ipcRenderer.on('web:autofill', (_event, payload: { username: string; password: s
       parent.appendChild(hostEl);
     }
 
+    if (dotEl) {
+      dotEl.style.background = match.dotColor;
+    }
     if (btnEl) {
       btnEl.disabled = false;
       btnEl.classList.remove('installed');
       btnEl.textContent = '+ Add to Kanso Browser';
     }
     if (msgEl) {
-      msgEl.textContent = 'Ready to install';
+      msgEl.textContent = `${match.storeLabel} • Ready`;
     }
-    ipcRenderer.send('web:check-extension-installed', extId);
+    ipcRenderer.send('web:check-extension-installed', match.storeKey);
   };
 
   const syncPage = () => {
     const href = location.href;
-    const extId = extractStoreId();
+    const match = extractStoreMatch();
+    const extId = match ? match.storeKey : null;
     if (href === lastHref && extId === currentExtId && (!extId || document.getElementById('kanso-cws-installer'))) {
       return;
     }
     lastHref = href;
     currentExtId = extId;
-    if (extId) {
-      mountBar(extId);
+    if (match) {
+      mountBar(match);
     } else {
       removeBar();
     }
