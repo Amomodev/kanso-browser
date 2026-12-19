@@ -47,6 +47,7 @@ const SPLIT_GAP = 6;
 
 interface TabRecord extends TabInfo {
   view: WebContentsView | null;
+  privateSession?: Session | null;
   lastActiveAt: number;
 }
 
@@ -415,13 +416,14 @@ export class WindowManager {
   }
 
   private saveCurrentSession(ctx: WindowContext): void {
-    if (ctx.tabs.length === 0) return;
-    const activeIndex = Math.max(0, ctx.tabs.findIndex((t) => t.id === ctx.activeTabId));
+    const persistable = ctx.tabs.filter((t) => !t.isPrivate);
+    if (persistable.length === 0) return;
+    const activeIndex = Math.max(0, persistable.findIndex((t) => t.id === ctx.activeTabId));
     browserStore.saveSession({
       workspaces: ctx.workspaces,
       activeWorkspaceId: ctx.activeWorkspaceId,
       tabGroups: ctx.tabGroups,
-      tabs: ctx.tabs.map((t) => ({
+      tabs: persistable.map((t) => ({
         workspaceId: t.workspaceId,
         groupId: t.groupId ?? null,
         url: t.url,
@@ -458,7 +460,8 @@ export class WindowManager {
         startedAt: Date.now(),
       };
 
-      const isPrivate = this.getTabByWebContentsId(webContents.id)?.ctx.isIncognito ?? false;
+      const hitTab = this.getTabByWebContentsId(webContents.id);
+      const isPrivate = Boolean(hitTab?.ctx.isIncognito || hitTab?.tab.isPrivate);
       if (!isPrivate) browserStore.upsertDownload(record);
       this.broadcastAll();
 
@@ -495,6 +498,7 @@ export class WindowManager {
       groupId?: string | null;
       isPinned?: boolean;
       isEssential?: boolean;
+      isPrivate?: boolean;
       title?: string;
       favicon?: string;
       activate?: boolean;
@@ -502,6 +506,22 @@ export class WindowManager {
   ): TabRecord {
     const id = this.uid('tab');
     const url = opts.url || 'kanso://newtab';
+    const isPrivate = Boolean(opts.isPrivate || ctx.isIncognito);
+    let privateSession: Session | null = null;
+    if (isPrivate && !ctx.isIncognito) {
+      privateSession = session.fromPartition(`private-tab-${Date.now()}-${this.nextId++}`);
+      attachSessionCompatibility(privateSession);
+      attachAdBlocker(privateSession, (wcId) => {
+        if (wcId === undefined) return;
+        const hit = this.getTabByWebContentsId(wcId);
+        if (hit) {
+          hit.ctx.adBlockedCount++;
+          this.emitState(hit.ctx);
+        }
+      });
+      this.hookSessionDownloads(privateSession);
+    }
+
     const tab: TabRecord = {
       id,
       workspaceId: opts.workspaceId || ctx.activeWorkspaceId,
@@ -519,6 +539,8 @@ export class WindowManager {
       zoomFactor: 1,
       hasLoginForm: false,
       isHibernated: false,
+      isPrivate,
+      privateSession,
       view: null,
       lastActiveAt: Date.now(),
     };
@@ -546,7 +568,7 @@ export class WindowManager {
 
     const view = new WebContentsView({
       webPreferences: {
-        session: ctx.ses,
+        session: tab.privateSession || ctx.ses,
         preload: path.resolve(__dirname, '../preload/web-preload.cjs'),
         contextIsolation: true,
         nodeIntegration: false,
@@ -578,7 +600,7 @@ export class WindowManager {
 
     wc.on('page-title-updated', (_e, title) => {
       tab.title = title || tab.url;
-      if (!ctx.isIncognito) {
+      if (!ctx.isIncognito && !tab.isPrivate) {
         browserStore.updateHistoryMeta(tab.url, tab.title, tab.favicon);
       }
       this.emitState(ctx);
@@ -587,7 +609,7 @@ export class WindowManager {
     wc.on('page-favicon-updated', (_e, favicons) => {
       if (favicons.length > 0) {
         tab.favicon = favicons[0];
-        if (!ctx.isIncognito) {
+        if (!ctx.isIncognito && !tab.isPrivate) {
           browserStore.updateHistoryMeta(tab.url, tab.title, tab.favicon);
         }
         this.emitState(ctx);
@@ -616,7 +638,7 @@ export class WindowManager {
       tab.canGoBack = wc.canGoBack();
       tab.canGoForward = wc.canGoForward();
       applyYouTubeAdBlock(url);
-      if (!ctx.isIncognito) {
+      if (!ctx.isIncognito && !tab.isPrivate) {
         browserStore.recordHistory(url, wc.getTitle() || url, tab.favicon);
       }
       if (tab.id === ctx.activeTabId && !ctx.mruCycling) {
@@ -694,7 +716,7 @@ export class WindowManager {
             height: 680,
             autoHideMenuBar: true,
             webPreferences: {
-              session: ctx.ses,
+              session: tab.privateSession || ctx.ses,
               preload: path.resolve(__dirname, '../preload/web-preload.cjs'),
               contextIsolation: true,
               nodeIntegration: false,
@@ -705,7 +727,7 @@ export class WindowManager {
         };
       }
       // Open PDFs, files, documents, media, and regular target="_blank" links in a new tab
-      this.openTab(ctx.id, { url: details.url, activate: true });
+      this.openTab(ctx.id, { url: details.url, activate: true, isPrivate: tab.isPrivate });
       return { action: 'deny' };
     });
 
@@ -731,12 +753,23 @@ export class WindowManager {
       template.push(
         {
           label: 'Open Link in New Tab',
-          click: () => this.openTab(ctx.id, { url: params.linkURL, activate: true }),
+          click: () => this.openTab(ctx.id, { url: params.linkURL, activate: true, isPrivate: tab.isPrivate }),
+        },
+        {
+          label: 'Open Link in Private Tab',
+          click: () => this.openTab(ctx.id, { url: params.linkURL, activate: true, isPrivate: true }),
         },
         {
           label: 'Open Link in Split View',
           click: () => {
-            const newTab = this.openTab(ctx.id, { url: params.linkURL, activate: false });
+            const newTab = this.openTab(ctx.id, { url: params.linkURL, activate: false, isPrivate: tab.isPrivate });
+            this.setSplitTab(ctx.id, newTab.id);
+          },
+        },
+        {
+          label: 'Open Link in Private Split View',
+          click: () => {
+            const newTab = this.openTab(ctx.id, { url: params.linkURL, activate: false, isPrivate: true });
             this.setSplitTab(ctx.id, newTab.id);
           },
         },
@@ -953,7 +986,7 @@ export class WindowManager {
       workspaces: ctx.workspaces,
       activeWorkspaceId: ctx.activeWorkspaceId,
       tabGroups: ctx.tabGroups.map((g) => ({ ...g })),
-      tabs: ctx.tabs.map(({ view: _view, lastActiveAt: _lastActiveAt, ...rest }) => rest),
+      tabs: ctx.tabs.map(({ view: _view, privateSession: _ps, lastActiveAt: _lastActiveAt, ...rest }) => rest),
       activeTabId: ctx.activeTabId,
       splitTabId: ctx.splitTabId,
       splitRatio: ctx.splitRatio,
@@ -1077,6 +1110,7 @@ export class WindowManager {
       activate?: boolean;
       isPinned?: boolean;
       isEssential?: boolean;
+      isPrivate?: boolean;
     },
   ): TabRecord {
     const ctx = this.windows.get(windowId);
@@ -1091,6 +1125,7 @@ export class WindowManager {
       activate: opts?.activate !== false,
       isPinned: opts?.isPinned,
       isEssential: opts?.isEssential,
+      isPrivate: opts?.isPrivate,
     });
     this.updateViewBounds(ctx);
     if (opts?.activate !== false) {
@@ -1151,7 +1186,7 @@ export class WindowManager {
     if (idx === -1) return;
     const tab = ctx.tabs[idx];
 
-    if (!isInternalUrl(tab.url)) {
+    if (!isInternalUrl(tab.url) && !tab.isPrivate) {
       ctx.closedStack.push({
         workspaceId: tab.workspaceId,
         url: tab.url,
@@ -1173,6 +1208,11 @@ export class WindowManager {
     ctx.mruCycling = false;
     ctx.mruSnapshot = [];
     this.discardView(ctx, tab);
+    if (tab.privateSession) {
+      void tab.privateSession.clearStorageData().catch(() => {});
+      void tab.privateSession.clearCache().catch(() => {});
+      tab.privateSession = null;
+    }
     ctx.tabs.splice(idx, 1);
 
     if (ctx.tabs.length === 0) {
@@ -2054,9 +2094,12 @@ export class WindowManager {
       }
     }
 
-    // Ctrl+Alt+S -> Split View
+    // Ctrl+Alt+S -> Split View | Ctrl+Alt+N -> New Private Tab
     if (ctrl && alt && !shift && key === 's') {
       return consume(() => this.toggleSplitView(ctx.id));
+    }
+    if (ctrl && alt && !shift && key === 'n') {
+      return consume(() => this.openTab(ctx.id, { url: 'kanso://newtab', activate: true, isPrivate: true }));
     }
 
     if (!ctrl || alt) return;

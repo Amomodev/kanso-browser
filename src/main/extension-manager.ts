@@ -816,7 +816,7 @@ export class ExtensionManager {
     // 1. Opera Add-ons (opera:<slug> or addons.opera.com URL)
     const operaPrefix = input.match(/^opera:([A-Za-z0-9._-]+)$/i);
     const operaUrlMatch =
-      input.match(/addons\.opera\.com\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?extensions\/details\/([^/?#]+)/i) ||
+      input.match(/addons\.opera\.com\/.*extensions\/details\/([^/?#]+)/i) ||
       input.match(/addons\.opera\.com\/extensions\/download\/([^/?#]+)/i);
     if (operaPrefix || operaUrlMatch) {
       const slug = (operaPrefix ? operaPrefix[1] : operaUrlMatch![1]).toLowerCase();

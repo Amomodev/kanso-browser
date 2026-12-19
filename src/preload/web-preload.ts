@@ -72,6 +72,141 @@ try {
   // Ignore on restricted frames
 }
 
+// Contained Fullscreen: keeps HTML5 video/element fullscreen inside the current tab or Split View pane
+// instead of forcing the entire Windows OS window into fullscreen.
+try {
+  void webFrame.executeJavaScript(
+    `(() => {
+      try {
+        if (window.__kansoContainedFsInstalled) return;
+        window.__kansoContainedFsInstalled = true;
+
+        let fsElement = null;
+        const FS_CLASS = 'kanso-contained-fullscreen';
+        const ANCESTOR_CLASS = 'kanso-contained-fs-ancestor';
+
+        const ensureStyle = () => {
+          if (document.getElementById('kanso-contained-fs-style')) return;
+          const style = document.createElement('style');
+          style.id = 'kanso-contained-fs-style';
+          style.textContent = \`
+            .\${FS_CLASS} {
+              position: fixed !important;
+              inset: 0 !important;
+              top: 0 !important;
+              left: 0 !important;
+              right: 0 !important;
+              bottom: 0 !important;
+              width: 100vw !important;
+              height: 100vh !important;
+              max-width: none !important;
+              max-height: none !important;
+              min-width: 0 !important;
+              min-height: 0 !important;
+              margin: 0 !important;
+              transform: none !important;
+              z-index: 2147483647 !important;
+              background: #000 !important;
+              object-fit: contain !important;
+            }
+            .\${ANCESTOR_CLASS} {
+              transform: none !important;
+              filter: none !important;
+              perspective: none !important;
+              contain: none !important;
+              overflow: visible !important;
+              z-index: auto !important;
+            }
+          \`;
+          (document.head || document.documentElement).appendChild(style);
+        };
+
+        const clearClasses = () => {
+          document.querySelectorAll('.' + FS_CLASS).forEach((el) => el.classList.remove(FS_CLASS));
+          document.querySelectorAll('.' + ANCESTOR_CLASS).forEach((el) => el.classList.remove(ANCESTOR_CLASS));
+        };
+
+        const dispatchFsChange = (target) => {
+          try {
+            document.dispatchEvent(new Event('fullscreenchange', { bubbles: true }));
+            document.dispatchEvent(new Event('webkitfullscreenchange', { bubbles: true }));
+            if (target) {
+              target.dispatchEvent(new Event('fullscreenchange', { bubbles: true }));
+              target.dispatchEvent(new Event('webkitfullscreenchange', { bubbles: true }));
+            }
+          } catch {}
+        };
+
+        const exitContained = async () => {
+          const prev = fsElement;
+          fsElement = null;
+          clearClasses();
+          if (prev) dispatchFsChange(prev);
+        };
+
+        const enterContained = async function () {
+          const el = this;
+          if (!el || el.nodeType !== 1) return;
+          if (fsElement && fsElement !== el) {
+            await exitContained();
+          }
+          ensureStyle();
+          fsElement = el;
+          el.classList.add(FS_CLASS);
+          let p = el.parentElement;
+          while (p && p !== document.documentElement) {
+            p.classList.add(ANCESTOR_CLASS);
+            p = p.parentElement;
+          }
+          dispatchFsChange(el);
+        };
+
+        Object.defineProperty(Document.prototype, 'fullscreenElement', {
+          get: () => fsElement,
+          configurable: true,
+        });
+        Object.defineProperty(Document.prototype, 'webkitFullscreenElement', {
+          get: () => fsElement,
+          configurable: true,
+        });
+        Object.defineProperty(Document.prototype, 'webkitIsFullScreen', {
+          get: () => Boolean(fsElement),
+          configurable: true,
+        });
+        Object.defineProperty(Document.prototype, 'fullscreenEnabled', {
+          get: () => true,
+          configurable: true,
+        });
+        Object.defineProperty(Document.prototype, 'webkitFullscreenEnabled', {
+          get: () => true,
+          configurable: true,
+        });
+
+        Element.prototype.requestFullscreen = enterContained;
+        Element.prototype.webkitRequestFullscreen = enterContained;
+        Element.prototype.webkitRequestFullScreen = enterContained;
+        Document.prototype.exitFullscreen = exitContained;
+        Document.prototype.webkitExitFullscreen = exitContained;
+        Document.prototype.webkitCancelFullScreen = exitContained;
+
+        window.addEventListener(
+          'keydown',
+          (e) => {
+            if (e.key === 'Escape' && fsElement) {
+              e.stopPropagation();
+              void exitContained();
+            }
+          },
+          true,
+        );
+      } catch {}
+    })();`,
+    false,
+  );
+} catch {
+  // Ignore on restricted frames
+}
+
 interface AutofillSuggestion {
   id: string;
   origin: string;
@@ -554,7 +689,7 @@ ipcRenderer.on('web:autofill', (_event, payload: { username: string; password: s
         : null;
     }
     if (storeKind === 'opera') {
-      const m = p.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?extensions\/details\/([^/?#]+)/i);
+      const m = p.match(/\/extensions\/details\/([^/?#]+)/i);
       return m
         ? {
             storeKey: `opera:${m[1].toLowerCase()}`,
@@ -749,6 +884,9 @@ ipcRenderer.on('web:autofill', (_event, payload: { username: string; password: s
     },
   );
 
+  if (document.readyState !== 'loading') {
+    syncPage();
+  }
   window.addEventListener('DOMContentLoaded', () => {
     syncPage();
     if (document.body) {
@@ -758,4 +896,701 @@ ipcRenderer.on('web:autofill', (_event, payload: { username: string; password: s
   });
   window.addEventListener('popstate', syncPage);
   window.setInterval(syncPage, 600);
+})();
+
+// --- Rule34 Quick Viewer & 1-Key Favorite Mode ---
+(() => {
+  if (!/(^|\.)rule34\.xxx$/i.test(location.hostname)) return;
+
+  interface R34PostItem {
+    id: string;
+    postUrl: string;
+    thumbUrl: string;
+    mediaUrl?: string;
+    isVideo?: boolean;
+  }
+
+  let posts: R34PostItem[] = [];
+  let currentIndex = -1;
+  let overlayHost: HTMLElement | null = null;
+  let mediaContainer: HTMLElement | null = null;
+  let counterEl: HTMLElement | null = null;
+  let favBtn: HTMLButtonElement | null = null;
+  let statusBadge: HTMLElement | null = null;
+  const mediaCache = new Map<string, { url: string; isVideo: boolean }>();
+  const likedIds = new Set<string>();
+
+  const extractPostId = (href: string): string | null => {
+    const m = href.match(/[?&]id=(\d+)/i);
+    return m ? m[1] : null;
+  };
+
+  const addFavorite = async (id: string): Promise<boolean> => {
+    const endpoints = [
+      `${location.origin}/public/addfav.php?id=${encodeURIComponent(id)}`,
+      `${location.origin}/index.php?page=favorites&s=add&id=${encodeURIComponent(id)}`,
+    ];
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, { credentials: 'include' });
+        if (res.ok) {
+          const txt = (await res.text()).trim();
+          // Rule34 addfav.php returns "1", "2", "3" (or empty/HTML) on success, "0" or login prompt if not logged in
+          if (!/not logged in|login/i.test(txt) && txt !== '0') {
+            likedIds.add(id);
+            return true;
+          }
+        }
+      } catch {
+        // Try next endpoint
+      }
+    }
+    return false;
+  };
+
+  const resolvePostMedia = async (item: R34PostItem): Promise<{ url: string; isVideo: boolean }> => {
+    const cached = mediaCache.get(item.id);
+    if (cached) return cached;
+
+    const res = await fetch(item.postUrl, { credentials: 'include' });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const html = await res.text();
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+
+    const videoSrc =
+      doc.querySelector<HTMLSourceElement>('#gelcomVideoPlayer source[src]')?.src ||
+      doc.querySelector<HTMLVideoElement>('video#gelcomVideoPlayer[src]')?.src ||
+      doc.querySelector<HTMLSourceElement>('video source[src]')?.src;
+
+    if (videoSrc) {
+      const resolved = { url: videoSrc, isVideo: true };
+      mediaCache.set(item.id, resolved);
+      return resolved;
+    }
+
+    const originalLink = Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href]')).find(
+      (a) =>
+        /original image/i.test(a.textContent || '') ||
+        (/\/images\/\d+\//i.test(a.href) && /\.(png|jpe?g|gif|webp)$/i.test(a.href)),
+    )?.href;
+
+    const sampleSrc =
+      doc.querySelector<HTMLImageElement>('#image')?.getAttribute('src') ||
+      doc.querySelector<HTMLMetaElement>('meta[property="og:image"]')?.getAttribute('content') ||
+      '';
+
+    const imgSrc = originalLink || sampleSrc;
+    if (!imgSrc) {
+      throw new Error('Media URL not found');
+    }
+
+    const resolved = { url: imgSrc, isVideo: false };
+    mediaCache.set(item.id, resolved);
+    return resolved;
+  };
+
+  const updateFavButton = (id: string) => {
+    if (!favBtn) return;
+    const isLiked = likedIds.has(id);
+    favBtn.textContent = isLiked ? '♥ Liké' : '♡ Liker (L)';
+    favBtn.style.background = isLiked ? 'rgba(244, 63, 94, 0.25)' : 'rgba(255, 255, 255, 0.12)';
+    favBtn.style.borderColor = isLiked ? 'rgba(244, 63, 94, 0.6)' : 'rgba(255, 255, 255, 0.2)';
+    favBtn.style.color = isLiked ? '#fda4af' : '#f4f4f5';
+  };
+
+  const renderCurrentPost = async () => {
+    if (currentIndex < 0 || currentIndex >= posts.length || !mediaContainer) return;
+    const item = posts[currentIndex];
+    if (counterEl) counterEl.textContent = `${currentIndex + 1} / ${posts.length}  (#${item.id})`;
+    updateFavButton(item.id);
+    mediaContainer.innerHTML = '<div style="color:#a1a1aa;font-size:14px;">Chargement...</div>';
+
+    try {
+      const media = await resolvePostMedia(item);
+      if (posts[currentIndex]?.id !== item.id || !mediaContainer) return;
+      mediaContainer.innerHTML = '';
+
+      if (media.isVideo) {
+        const video = document.createElement('video');
+        video.src = media.url;
+        video.controls = true;
+        video.autoplay = true;
+        video.loop = true;
+        video.playsInline = true;
+        video.style.cssText =
+          'max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:8px;outline:none;';
+        video.addEventListener('loadedmetadata', () => {
+          if (counterEl && posts[currentIndex]?.id === item.id) {
+            counterEl.textContent = `${currentIndex + 1} / ${posts.length}  (#${item.id} • ${video.videoWidth}×${video.videoHeight})`;
+          }
+        });
+        mediaContainer.appendChild(video);
+      } else {
+        const img = document.createElement('img');
+        img.src = media.url;
+        img.alt = `#${item.id}`;
+        let zoomed = false;
+        img.style.cssText =
+          'max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:8px;cursor:zoom-in;image-rendering:high-quality;';
+        img.addEventListener('load', () => {
+          if (counterEl && posts[currentIndex]?.id === item.id) {
+            counterEl.textContent = `${currentIndex + 1} / ${posts.length}  (#${item.id} • ${img.naturalWidth}×${img.naturalHeight})`;
+          }
+        });
+        img.addEventListener('dblclick', () => {
+          zoomed = !zoomed;
+          if (zoomed) {
+            img.style.maxWidth = 'none';
+            img.style.maxHeight = 'none';
+            img.style.cursor = 'zoom-out';
+            if (mediaContainer) mediaContainer.style.overflow = 'auto';
+          } else {
+            img.style.maxWidth = '100%';
+            img.style.maxHeight = '100%';
+            img.style.cursor = 'zoom-in';
+            if (mediaContainer) mediaContainer.style.overflow = 'hidden';
+          }
+        });
+        mediaContainer.appendChild(img);
+      }
+
+      // Preload next post
+      const next = posts[currentIndex + 1];
+      if (next && !mediaCache.has(next.id)) {
+        void resolvePostMedia(next).catch(() => {});
+      }
+    } catch {
+      if (mediaContainer) {
+        mediaContainer.innerHTML = '<div style="color:#f87171;font-size:14px;">Impossible de charger ce post.</div>';
+      }
+    }
+  };
+
+  const closeViewer = () => {
+    if (overlayHost && overlayHost.parentNode) {
+      overlayHost.parentNode.removeChild(overlayHost);
+    }
+    overlayHost = null;
+    mediaContainer = null;
+    counterEl = null;
+    favBtn = null;
+    statusBadge = null;
+    currentIndex = -1;
+  };
+
+  const openViewerAt = (index: number) => {
+    if (posts.length === 0) return;
+    currentIndex = Math.max(0, Math.min(index, posts.length - 1));
+
+    if (!overlayHost) {
+      overlayHost = document.createElement('div');
+      overlayHost.id = 'kanso-r34-viewer';
+      const shadow = overlayHost.attachShadow({ mode: 'closed' });
+      const style = document.createElement('style');
+      style.textContent = `
+        :host {
+          all: initial;
+          position: fixed;
+          inset: 0;
+          z-index: 2147483647;
+          background: rgba(10, 10, 12, 0.94);
+          backdrop-filter: blur(8px);
+          display: flex;
+          flex-direction: column;
+          font-family: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+          color: #f4f4f5;
+        }
+        .bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 10px 16px;
+          background: rgba(24, 24, 27, 0.85);
+          border-bottom: 1px solid rgba(255,255,255,0.08);
+          gap: 12px;
+        }
+        .actions { display: flex; align-items: center; gap: 8px; }
+        button {
+          border: 1px solid rgba(255,255,255,0.2);
+          background: rgba(255,255,255,0.12);
+          color: #f4f4f5;
+          border-radius: 8px;
+          padding: 6px 12px;
+          font-size: 13px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        button:hover { opacity: 0.9; }
+        .stage {
+          flex: 1;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          position: relative;
+          overflow: hidden;
+          padding: 12px;
+        }
+        .nav-btn {
+          position: absolute;
+          top: 50%;
+          transform: translateY(-50%);
+          width: 44px;
+          height: 64px;
+          font-size: 22px;
+          background: rgba(24,24,27,0.72);
+        }
+        .prev { left: 14px; }
+        .next { right: 14px; }
+        .hint { font-size: 12px; color: #a1a1aa; }
+      `;
+
+      const bar = document.createElement('div');
+      bar.className = 'bar';
+
+      counterEl = document.createElement('span');
+      counterEl.style.fontWeight = '600';
+
+      statusBadge = document.createElement('span');
+      statusBadge.className = 'hint';
+      statusBadge.textContent = '←/→ Naviguer • L Liker • M Mute • Échap Fermer';
+
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+
+      favBtn = document.createElement('button');
+      favBtn.type = 'button';
+      favBtn.addEventListener('click', async () => {
+        const item = posts[currentIndex];
+        if (!item) return;
+        const ok = await addFavorite(item.id);
+        updateFavButton(item.id);
+        if (statusBadge) {
+          statusBadge.textContent = ok
+            ? `Post #${item.id} ajouté aux favoris ♥`
+            : `Impossible d'ajouter #${item.id} (connecte-toi si besoin)`;
+        }
+      });
+
+      const dlBtn = document.createElement('button');
+      dlBtn.type = 'button';
+      dlBtn.textContent = '⬇ Télécharger';
+      dlBtn.addEventListener('click', () => {
+        const item = posts[currentIndex];
+        const cached = item ? mediaCache.get(item.id) : undefined;
+        if (!cached) return;
+        const a = document.createElement('a');
+        a.href = cached.url;
+        a.download = `rule34-${item.id}`;
+        a.click();
+      });
+
+      const openTabBtn = document.createElement('button');
+      openTabBtn.type = 'button';
+      openTabBtn.textContent = 'Ouvrir la page';
+      openTabBtn.addEventListener('click', () => {
+        const item = posts[currentIndex];
+        if (item) window.open(item.postUrl, '_blank');
+      });
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.textContent = '✕ Fermer';
+      closeBtn.addEventListener('click', closeViewer);
+
+      actions.append(favBtn, dlBtn, openTabBtn, closeBtn);
+      bar.append(counterEl, statusBadge, actions);
+
+      const stage = document.createElement('div');
+      stage.className = 'stage';
+
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.className = 'nav-btn prev';
+      prevBtn.textContent = '‹';
+      prevBtn.addEventListener('click', () => {
+        if (currentIndex > 0) {
+          currentIndex--;
+          void renderCurrentPost();
+        }
+      });
+
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.className = 'nav-btn next';
+      nextBtn.textContent = '›';
+      nextBtn.addEventListener('click', () => {
+        if (currentIndex < posts.length - 1) {
+          currentIndex++;
+          void renderCurrentPost();
+        }
+      });
+
+      mediaContainer = document.createElement('div');
+      mediaContainer.style.cssText =
+        'width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;';
+      stage.addEventListener('click', (e) => {
+        if (e.target === stage) closeViewer();
+      });
+
+      stage.append(prevBtn, mediaContainer, nextBtn);
+      shadow.append(style, bar, stage);
+      (document.body || document.documentElement).appendChild(overlayHost);
+    }
+
+    void renderCurrentPost();
+  };
+
+  const scanThumbs = () => {
+    const anchors = Array.from(
+      document.querySelectorAll<HTMLAnchorElement>('span.thumb a[href*="page=post"][href*="s=view"]'),
+    );
+    posts = [];
+    anchors.forEach((a, idx) => {
+      const id = extractPostId(a.href);
+      if (!id) return;
+      const img = a.querySelector('img');
+      const thumbUrl = img?.src || '';
+      posts.push({ id, postUrl: a.href, thumbUrl });
+
+      const thumbSpan = a.closest('span.thumb') as HTMLElement | null;
+      if (thumbSpan && !thumbSpan.dataset.kansoR34Bound) {
+        thumbSpan.dataset.kansoR34Bound = '1';
+        thumbSpan.style.position = 'relative';
+
+        const quickBar = document.createElement('div');
+        quickBar.style.cssText =
+          'position:absolute;top:6px;right:6px;display:flex;gap:4px;z-index:10;opacity:0;transition:opacity 0.15s ease;';
+        thumbSpan.addEventListener('mouseenter', () => {
+          quickBar.style.opacity = '1';
+        });
+        thumbSpan.addEventListener('mouseleave', () => {
+          quickBar.style.opacity = '0';
+        });
+
+        const viewBtn = document.createElement('button');
+        viewBtn.type = 'button';
+        viewBtn.textContent = '⤢';
+        viewBtn.title = 'Ouvrir en mode rapide';
+        viewBtn.style.cssText =
+          'border:none;border-radius:6px;padding:3px 7px;background:rgba(17,17,19,0.85);color:#fff;cursor:pointer;font-size:12px;';
+        viewBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openViewerAt(idx);
+        });
+
+        const likeBtn = document.createElement('button');
+        likeBtn.type = 'button';
+        likeBtn.textContent = '♥';
+        likeBtn.title = 'Liker (Ajouter aux favoris)';
+        likeBtn.style.cssText =
+          'border:none;border-radius:6px;padding:3px 7px;background:rgba(17,17,19,0.85);color:#fda4af;cursor:pointer;font-size:12px;';
+        likeBtn.addEventListener('click', async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const ok = await addFavorite(id);
+          if (ok) {
+            likeBtn.style.background = 'rgba(244, 63, 94, 0.85)';
+            likeBtn.style.color = '#fff';
+          }
+        });
+
+        quickBar.append(viewBtn, likeBtn);
+        thumbSpan.appendChild(quickBar);
+      }
+    });
+  };
+
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      const k = e.key.toLowerCase();
+
+      if (overlayHost) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeViewer();
+        } else if (e.key === 'ArrowRight' || k === 'd') {
+          e.preventDefault();
+          if (currentIndex < posts.length - 1) {
+            currentIndex++;
+            void renderCurrentPost();
+          }
+        } else if (e.key === 'ArrowLeft' || k === 'a') {
+          e.preventDefault();
+          if (currentIndex > 0) {
+            currentIndex--;
+            void renderCurrentPost();
+          }
+        } else if (k === 'l' || k === 'f') {
+          e.preventDefault();
+          const item = posts[currentIndex];
+          if (item) {
+            void addFavorite(item.id).then((ok) => {
+              updateFavButton(item.id);
+              if (statusBadge && ok) statusBadge.textContent = `Post #${item.id} ajouté aux favoris ♥`;
+            });
+          }
+        } else if (k === 'm') {
+          const vid = overlayHost.shadowRoot?.querySelector('video');
+          if (vid) vid.muted = !vid.muted;
+        }
+        return;
+      }
+
+      // Single post page: L or F to like
+      if ((k === 'l' || k === 'f') && location.search.includes('page=post')) {
+        const id = extractPostId(location.href);
+        if (id) {
+          e.preventDefault();
+          void addFavorite(id);
+        }
+      }
+    },
+    true,
+  );
+
+  window.addEventListener('DOMContentLoaded', () => {
+    scanThumbs();
+    if (posts.length > 0 && !document.getElementById('kanso-r34-fab')) {
+      const fab = document.createElement('button');
+      fab.id = 'kanso-r34-fab';
+      fab.type = 'button';
+      fab.textContent = '⤢ Mode Rapide';
+      fab.style.cssText =
+        'position:fixed;bottom:18px;right:18px;z-index:2147483646;border:1px solid rgba(255,255,255,0.18);border-radius:10px;padding:8px 14px;background:rgba(24,24,27,0.94);color:#f4f4f5;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,0.4);';
+      fab.addEventListener('click', () => {
+        scanThumbs();
+        openViewerAt(0);
+      });
+      (document.body || document.documentElement).appendChild(fab);
+    }
+  });
+})();
+
+// TikTok Kanso Mode: continuous unmuted audio (especially when scrolling reposts) + clean Zen display
+(() => {
+  try {
+    if (!/(^|\.)tiktok\.com$/i.test(window.location.hostname)) return;
+  } catch {
+    return;
+  }
+
+  try {
+    void webFrame.executeJavaScript(
+      `(() => {
+        try {
+          if (window.__kansoTikTokInstalled) return;
+          window.__kansoTikTokInstalled = true;
+
+          const SOUND_KEY = 'kanso_tiktok_keep_sound';
+          const ZEN_KEY = 'kanso_tiktok_zen_ui';
+
+          let keepSound = localStorage.getItem(SOUND_KEY) !== 'false';
+          let zenUi = localStorage.getItem(ZEN_KEY) === 'true';
+
+          const mutedDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
+          if (mutedDesc && mutedDesc.set && mutedDesc.get) {
+            Object.defineProperty(HTMLMediaElement.prototype, 'muted', {
+              configurable: true,
+              get() {
+                return mutedDesc.get.call(this);
+              },
+              set(val) {
+                if (keepSound && val === true && !window.__kansoAllowMute) {
+                  mutedDesc.set.call(this, false);
+                  if (this.volume === 0) this.volume = 0.85;
+                  return;
+                }
+                mutedDesc.set.call(this, val);
+              }
+            });
+          }
+
+          const enforceAudioOnVideo = (video) => {
+            if (!keepSound || !video) return;
+            try {
+              if (video.muted) {
+                mutedDesc?.set?.call(video, false);
+              }
+              if (video.volume === 0) {
+                video.volume = 0.85;
+              }
+            } catch {}
+          };
+
+          const scanVideos = () => {
+            if (!keepSound) return;
+            document.querySelectorAll('video').forEach(enforceAudioOnVideo);
+          };
+
+          document.addEventListener('play', (e) => {
+            if (e.target instanceof HTMLVideoElement) enforceAudioOnVideo(e.target);
+          }, true);
+
+          document.addEventListener('loadeddata', (e) => {
+            if (e.target instanceof HTMLVideoElement) enforceAudioOnVideo(e.target);
+          }, true);
+
+          document.addEventListener('volumechange', (e) => {
+            if (e.target instanceof HTMLVideoElement && keepSound && e.target.muted && !window.__kansoAllowMute) {
+              enforceAudioOnVideo(e.target);
+            }
+          }, true);
+
+          const applyZenStyle = () => {
+            const existing = document.getElementById('kanso-tiktok-zen-style');
+            if (!zenUi) {
+              if (existing) existing.remove();
+              document.documentElement.classList.remove('kanso-tiktok-zen');
+              return;
+            }
+            document.documentElement.classList.add('kanso-tiktok-zen');
+            if (existing) return;
+
+            const style = document.createElement('style');
+            style.id = 'kanso-tiktok-zen-style';
+            style.textContent = \`
+              html.kanso-tiktok-zen,
+              html.kanso-tiktok-zen body {
+                background: #08080a !important;
+              }
+              /* Hide cluttered left sidebar, promo banners, and login/app nags */
+              html.kanso-tiktok-zen [data-e2e="nav-side"],
+              html.kanso-tiktok-zen [class*="DivLeftSidebarContainer"],
+              html.kanso-tiktok-zen [class*="SideNav"],
+              html.kanso-tiktok-zen [class*="DivBottomStickyBanner"],
+              html.kanso-tiktok-zen [class*="DivPromotionBanner"],
+              html.kanso-tiktok-zen [data-e2e="top-dm-icon"] {
+                display: none !important;
+              }
+              /* Center main feed & reposts cleanly */
+              html.kanso-tiktok-zen [id="main-content-homepage_hot"],
+              html.kanso-tiktok-zen [id="main-content-others_homepage"],
+              html.kanso-tiktok-zen [class*="DivMainContainer"] {
+                margin-left: auto !important;
+                margin-right: auto !important;
+                max-width: 1100px !important;
+                width: 100% !important;
+                padding-left: 16px !important;
+                padding-right: 16px !important;
+              }
+              /* Cleaner video container */
+              html.kanso-tiktok-zen video {
+                border-radius: 12px !important;
+              }
+            \`;
+            (document.head || document.documentElement).appendChild(style);
+          };
+
+          const createControls = () => {
+            if (document.getElementById('kanso-tiktok-controls')) return;
+            const host = document.createElement('div');
+            host.id = 'kanso-tiktok-controls';
+            host.style.cssText = [
+              'position:fixed',
+              'bottom:16px',
+              'right:16px',
+              'z-index:2147483647',
+              'display:flex',
+              'align-items:center',
+              'gap:6px',
+              'padding:6px 8px',
+              'border-radius:999px',
+              'background:rgba(16,16,20,0.88)',
+              'backdrop-filter:blur(12px)',
+              'border:1px solid rgba(255,255,255,0.14)',
+              'box-shadow:0 8px 24px rgba(0,0,0,0.45)',
+              'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif',
+              'font-size:12px'
+            ].join(';');
+
+            const makeBtn = (label, active, onClick) => {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.textContent = label;
+              const styleBtn = (isOn) => {
+                btn.style.cssText = [
+                  'border:none',
+                  'border-radius:999px',
+                  'padding:5px 10px',
+                  'cursor:pointer',
+                  'font-size:11.5px',
+                  'font-weight:600',
+                  'transition:all 0.15s ease',
+                  isOn
+                    ? 'background:#fe2c55;color:#ffffff;'
+                    : 'background:rgba(255,255,255,0.08);color:#d4d4d8;'
+                ].join(';');
+              };
+              styleBtn(active);
+              btn.addEventListener('click', () => {
+                const next = onClick();
+                styleBtn(next);
+              });
+              return btn;
+            };
+
+            const soundBtn = makeBtn(
+              keepSound ? '🔊 Son continu' : '🔇 Son auto',
+              keepSound,
+              () => {
+                keepSound = !keepSound;
+                localStorage.setItem(SOUND_KEY, String(keepSound));
+                soundBtn.textContent = keepSound ? '🔊 Son continu' : '🔇 Son auto';
+                if (keepSound) {
+                  scanVideos();
+                } else {
+                  window.__kansoAllowMute = true;
+                  setTimeout(() => { window.__kansoAllowMute = false; }, 150);
+                }
+                return keepSound;
+              }
+            );
+
+            const zenBtn = makeBtn(
+              zenUi ? '✦ Affichage Zen' : '✧ Affichage Normal',
+              zenUi,
+              () => {
+                zenUi = !zenUi;
+                localStorage.setItem(ZEN_KEY, String(zenUi));
+                zenBtn.textContent = zenUi ? '✦ Affichage Zen' : '✧ Affichage Normal';
+                applyZenStyle();
+                return zenUi;
+              }
+            );
+
+            host.appendChild(soundBtn);
+            host.appendChild(zenBtn);
+            (document.body || document.documentElement).appendChild(host);
+          };
+
+          const observer = new MutationObserver(() => {
+            if (keepSound) scanVideos();
+            if (!document.getElementById('kanso-tiktok-controls') && document.body) {
+              createControls();
+            }
+          });
+          observer.observe(document.documentElement, { childList: true, subtree: true });
+
+          applyZenStyle();
+          if (document.body) createControls();
+          else window.addEventListener('DOMContentLoaded', () => {
+            applyZenStyle();
+            createControls();
+            scanVideos();
+          });
+        } catch {}
+      })();`,
+      false,
+    );
+  } catch {
+    // Ignore on restricted frames
+  }
 })();

@@ -56,7 +56,16 @@ export function registerIpcHandlers(): void {
   // Tabs & Navigation
   ipcMain.handle(
     'tab:new',
-    (event, opts?: { url?: string; workspaceId?: string; groupId?: string | null; activate?: boolean }) => {
+    (
+      event,
+      opts?: {
+        url?: string;
+        workspaceId?: string;
+        groupId?: string | null;
+        activate?: boolean;
+        isPrivate?: boolean;
+      },
+    ) => {
       const tab = windowManager.openTab(getWindowId(event.sender), opts);
       return tab.id;
     },
@@ -352,7 +361,7 @@ export function registerIpcHandlers(): void {
   ipcMain.on('web:request-autofill-suggestions', (event, url: string) => {
     if (event.sender.isDestroyed()) return;
     const hit = windowManager.getTabByWebContentsId(event.sender.id);
-    if (!hit || hit.ctx.isIncognito) {
+    if (!hit || hit.ctx.isIncognito || hit.tab.isPrivate) {
       event.sender.send('web:autofill-suggestions', { url, unlocked: false, credentials: [] });
       return;
     }

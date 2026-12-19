@@ -29,10 +29,23 @@ interface TopBarProps {
 }
 
 export const TopBar: React.FC<TopBarProps> = ({ state, onOpenAutofill }) => {
+  const [installingExt, setInstallingExt] = React.useState(false);
   const activeTab = state.tabs.find((t) => t.id === state.activeTabId);
   const pinnedExtensions = state.extensions.filter((e) => e.enabled && e.pinned);
   const hasActiveDownload = state.downloads.some((d) => d.state === 'progressing');
   const SidebarIcon = state.settings.sidebarPosition === 'right' ? PanelRight : PanelLeft;
+
+  const storeExtUrl = React.useMemo(() => {
+    const u = activeTab?.url || '';
+    if (
+      /chromewebstore\.google\.com\/.*\/detail\/.*\/[a-p]{32}/i.test(u) ||
+      /addons\.opera\.com\/.*extensions\/details\/[^/?#]+/i.test(u) ||
+      /addons\.mozilla\.org\/.*(?:firefox|android)\/addon\/[^/?#]+/i.test(u)
+    ) {
+      return u;
+    }
+    return null;
+  }, [activeTab?.url]);
 
   const openInternal = (url: string) => {
     const existing = state.tabs.find(
@@ -69,8 +82,11 @@ export const TopBar: React.FC<TopBarProps> = ({ state, onOpenAutofill }) => {
         >
           <Columns2 size={15} />
         </button>
-        {state.isIncognito && (
-          <span className="incognito-pill" title="Private Browsing Window">
+        {(state.isIncognito || activeTab?.isPrivate) && (
+          <span
+            className="incognito-pill"
+            title={state.isIncognito ? 'Private Browsing Window' : 'Private Tab (Isolated Session)'}
+          >
             <EyeOff size={12} />
             Private
           </span>
@@ -236,6 +252,30 @@ export const TopBar: React.FC<TopBarProps> = ({ state, onOpenAutofill }) => {
             )}
           </button>
         ))}
+
+        {storeExtUrl && (
+          <button
+            className="btn btn-sm btn-primary"
+            style={{ height: 24, padding: '0 9px', fontSize: 11.5, marginRight: 4 }}
+            disabled={installingExt}
+            title="Install this extension into Kanso Browser"
+            onClick={async () => {
+              if (installingExt) return;
+              setInstallingExt(true);
+              try {
+                await window.kanso.installWebStoreExtension(storeExtUrl);
+              } catch {
+                // Errors are visible in kanso://extensions
+                openInternal('kanso://extensions');
+              } finally {
+                setInstallingExt(false);
+              }
+            }}
+          >
+            <Puzzle size={12} />
+            {installingExt ? 'Installing...' : '+ Add Extension'}
+          </button>
+        )}
 
         <button
           className="icon-btn"

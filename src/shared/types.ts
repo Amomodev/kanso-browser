@@ -42,6 +42,7 @@ export interface TabInfo {
   zoomFactor: number;
   hasLoginForm: boolean;
   isHibernated?: boolean;
+  isPrivate?: boolean;
 }
 
 export interface Bookmark {

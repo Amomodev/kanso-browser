@@ -149,6 +149,28 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, state, onC
           void window.kanso.newTab({ url: 'https://chromewebstore.google.com', activate: true }),
       },
       {
+        id: 'cmd-private-tab',
+        label: 'New Private Tab (Same Window)',
+        badge: 'Ctrl+Alt+N',
+        icon: <Compass size={14} />,
+        run: () =>
+          void window.kanso.newTab({ url: 'kanso://newtab', activate: true, isPrivate: true }),
+      },
+      {
+        id: 'cmd-private-split',
+        label: 'Open Private Tab in Split View',
+        badge: 'Split',
+        icon: <Compass size={14} />,
+        run: async () => {
+          const id = await window.kanso.newTab({
+            url: 'kanso://newtab',
+            activate: false,
+            isPrivate: true,
+          });
+          await window.kanso.setSplitTab(id);
+        },
+      },
+      {
         id: 'cmd-incognito',
         label: 'New Private Window',
         badge: 'Ctrl+Shift+N',

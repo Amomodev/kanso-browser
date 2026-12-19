@@ -45,6 +45,7 @@ export const kansoApi = {
     workspaceId?: string;
     groupId?: string | null;
     activate?: boolean;
+    isPrivate?: boolean;
   }): Promise<string> => ipcRenderer.invoke('tab:new', opts),
   activateTab: (tabId: string): Promise<void> => ipcRenderer.invoke('tab:activate', tabId),
   closeTab: (tabId?: string): Promise<void> => ipcRenderer.invoke('tab:close', tabId),

@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Compass,
+  EyeOff,
   Folder,
   FolderPlus,
   Globe,
@@ -258,6 +259,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               {tab.title || 'New Tab'}
             </span>
+            {tab.isPrivate && (
+              <span title="Private Tab (no history, isolated session)" style={{ display: 'inline-flex', opacity: 0.72 }}>
+                <EyeOff size={11} />
+              </span>
+            )}
             {tab.isHibernated && (
               <span title="Hibernated (click to wake)" style={{ display: 'inline-flex', opacity: 0.55 }}>
                 <Moon size={11} />
@@ -557,14 +563,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {ungroupedTabs.map(renderTabRow)}
 
-        <button
-          className="new-tab-btn"
-          title="New Tab (Ctrl+T)"
-          onClick={() => void window.kanso.newTab({ url: 'kanso://newtab', activate: true })}
-        >
-          <Plus size={14} />
-          {!compact && <span>New Tab</span>}
-        </button>
+        <div style={{ display: 'flex', gap: 4 }}>
+          <button
+            className="new-tab-btn"
+            style={{ flex: 1 }}
+            title="New Tab (Ctrl+T)"
+            onClick={() => void window.kanso.newTab({ url: 'kanso://newtab', activate: true })}
+          >
+            <Plus size={14} />
+            {!compact && <span>New Tab</span>}
+          </button>
+          <button
+            className="new-tab-btn"
+            style={{ width: compact ? undefined : 34, padding: '7px 0', justifyContent: 'center' }}
+            title="New Private Tab (Ctrl+Alt+N)"
+            onClick={() =>
+              void window.kanso.newTab({ url: 'kanso://newtab', activate: true, isPrivate: true })
+            }
+          >
+            <EyeOff size={14} />
+          </button>
+        </div>
       </div>
 
       {/* Workspace Footer */}
